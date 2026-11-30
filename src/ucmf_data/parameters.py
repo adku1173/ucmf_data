@@ -38,7 +38,8 @@ class Parameters(ParameterSet):
     reference RMS, and he stores the intended Helmholtz numbers. block_size,
     overlap and window describe the Welch protocol in acoupipe notation;
     signal_seed seeds the finite-snapshot realisation. metric_radius is the
-    Herold integration radius in metres, initially 0.05 times nominal aperture.
+    Herold integration radius in metres, initially 1.5 times the spacing of focus_grid
+    (its smallest x step), as in FA2026.
     """
 
     def __init__(self, **parameters):
@@ -68,7 +69,7 @@ class Parameters(ParameterSet):
         }
         values = defaults | parameters
         values.setdefault('source_grid', values['focus_grid'].copy())
-        values.setdefault('metric_radius', 0.05 * values['aperture'])
+        values.setdefault('metric_radius', 1.5 * np.diff(np.unique(values['focus_grid'][0])).min())
         super().__init__(**values)
 
 

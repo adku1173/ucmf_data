@@ -157,7 +157,11 @@ def test_metrics_use_the_current_radius_for_integration():
     np.testing.assert_allclose(wide['inverse_level_error'], 0, atol=1e-12)
 
 
-def test_metric_radius_defaults_to_nominal_aperture_and_can_be_overridden():
-    assert Parameters().metric_radius == 0.05 * Parameters().aperture
-    assert Parameters(aperture=2.0).metric_radius == 0.1
-    assert Parameters(aperture=2.0, metric_radius=0.02).metric_radius == 0.02
+@pytest.mark.parametrize(('num_mics', 'n_grid'), [(16, 16), (64, 51)])
+def test_metric_radius_defaults_to_one_and_a_half_grid_spacings(num_mics, n_grid):
+    parameters = Parameters(num_mics=num_mics)  # the focus grid spans the aperture with n_grid points
+    np.testing.assert_allclose(parameters.metric_radius, 1.5 * parameters.aperture / (n_grid - 1))
+
+
+def test_metric_radius_can_be_overridden():
+    assert Parameters(metric_radius=0.02).metric_radius == 0.02
