@@ -21,6 +21,10 @@ class FakeDataset:
             [{'idx': i, 'y': np.full((1, M), 10.0 * i), 'x': np.full((1, N_GRID), -10.0 * i)} for i in rows]
         )
 
+    def save_h5(self, features, size, name, split):
+        self.h5_call = (features, size, split)
+        Path(name).write_bytes(b'')
+
 
 @pytest.fixture(scope='module')
 def ray_session():
@@ -52,6 +56,17 @@ def test_store_split_moves_outputs_in_place_and_marks_split_complete(tmp_path, r
     assert store.is_complete(tmp_path, 'training') and not store.is_complete(tmp_path, 'validation')
     assert sorted(p.name for p in tmp_path.iterdir()) == ['training_x', 'training_y']
     assert load(tmp_path / 'training_y').shape == (SIZE, M)
+
+
+def test_store_split_writes_the_test_split_only_as_test_h5(tmp_path, monkeypatch):
+    monkeypatch.setitem(store.SIZES, 'test', SIZE)
+    dataset = FakeDataset()
+    store.store_split(dataset, 'test', tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['test.h5']
+    assert store.is_complete(tmp_path, 'test')
+    features, size, split = dataset.h5_call
+    assert set(features) == {'x', 'y', 'cleansc', 'source_strength', 'source_locations'}
+    assert (size, split) == (SIZE, 'test')
 
 
 @pytest.mark.parametrize(

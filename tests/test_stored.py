@@ -6,6 +6,7 @@ import sys
 from ucmf_data import stored
 from ucmf_data.vectorization import kept_rows, vectorize_csm
 
+import h5py
 import numpy as np
 import pytest
 
@@ -18,6 +19,21 @@ SPLITS = {
     30.1755: ('training', 'validation'),
 }
 ROWS, M, N_GRID = 50, 9, 5  # M = 3 * 3: full vectorization of three microphones
+TEST_SCENES = 12  # scene i of test.h5 has i % 3 + 1 sources
+
+
+def write_test_h5(path, he):
+    """test.h5 in acoupipe's layout: one group per scene, created in shuffled order; y = 1000 He + idx."""
+    with h5py.File(path, 'w') as file:
+        for i in np.random.default_rng(0).permutation(TEST_SCENES):
+            group = file.create_group(str(i))
+            j = i % 3 + 1
+            group['idx'] = i
+            group['y'] = np.full((1, M), 1000 * he + i)
+            group['x'] = np.full((1, N_GRID), -float(i))
+            group['cleansc'] = np.full((1, N_GRID), 2.0 * i)
+            group['source_strength'] = np.full((1, j), 3.0 * i)
+            group['source_locations'] = np.full((3, j), 4.0 * i)
 
 
 @pytest.fixture
@@ -25,7 +41,11 @@ def root(tmp_path):
     """Frequencies laid out like store_training_xy; y[i] = 1000 He + i, x = -y."""
     for he, splits in SPLITS.items():
         directory = tmp_path / f'he_{he:07.4f}'
+        directory.mkdir()
         for split in splits:
+            if split == 'test':
+                write_test_h5(directory / 'test.h5', he)
+                continue
             y = (1000 * he + np.arange(ROWS))[:, None].repeat(M, axis=1).astype(np.float32)
             for feature, values in (('y', y), ('x', -y[:, :1].repeat(N_GRID, axis=1))):
                 (directory / f'{split}_{feature}').mkdir(parents=True)
@@ -45,9 +65,26 @@ def test_stored_he_lists_complete_frequencies_of_the_split(root, split, he):
     np.testing.assert_allclose(stored.stored_he(root, split), he)
 
 
-def test_load_frequency_skips_frequencies_without_the_split(root):
-    np.testing.assert_allclose(stored.load_frequency(root, 3.0, 'test')['y'][0, 0], 1000 * 3.0118, rtol=1e-6)
+def test_lookups_skip_frequencies_without_the_split(root):
+    np.testing.assert_allclose(stored.load_test(root, 3.0)['y'][0, 0], 1000 * 3.0118, rtol=1e-6)
     np.testing.assert_allclose(stored.load_frequency(root, 3.0, 'training')['y'][0, 0], 1000 * 2.0078, rtol=1e-6)
+
+
+def test_load_test_orders_scenes_by_idx_and_pads_sources_with_nan(root):
+    data = stored.load_test(root, 2.0)
+    idx = np.arange(TEST_SCENES)
+    np.testing.assert_array_equal(data['idx'], idx)
+    assert all(data[name].dtype == np.float32 for name in data if name != 'idx')
+    assert data['y'].shape == (TEST_SCENES, M) and data['x'].shape == data['cleansc'].shape == (TEST_SCENES, N_GRID)
+    np.testing.assert_allclose(data['y'][:, 0], 1000 * 2.0078 + idx, rtol=1e-6)
+    np.testing.assert_array_equal(data['x'][:, 0], -idx)
+    np.testing.assert_array_equal(data['cleansc'][:, 0], 2 * idx)
+    assert data['source_strength'].shape == (TEST_SCENES, 3) and data['source_locations'].shape == (TEST_SCENES, 3, 3)
+    present = np.arange(3) < (idx % 3 + 1)[:, None]  # (N, J_max)
+    np.testing.assert_array_equal(np.isnan(data['source_strength']), ~present)
+    np.testing.assert_array_equal(data['source_strength'][present], (3.0 * idx[:, None].repeat(3, 1))[present])
+    np.testing.assert_array_equal(np.isnan(data['source_locations']), ~present[:, None].repeat(3, 1))
+    np.testing.assert_array_equal(data['source_locations'][:, 0][present], (4.0 * idx[:, None].repeat(3, 1))[present])
 
 
 def test_load_frequency_takes_nearest_bin(root):

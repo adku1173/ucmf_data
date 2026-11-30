@@ -5,13 +5,15 @@ He >= 2 up to the last below Nyquist; training and validation cover the bins wit
 Run with: uv run python -m ucmf_data.store_training_xy [training] [validation] [test]
 
 Without arguments all splits are written. Every frequency is simulated on its own and
-written to ``OUT/he_<He>/``: each split holds the lean features y and x as one
-uncompressed float32 .npy file each, in the directories ``<split>_y/`` (N, M) and
+written to ``OUT/he_<He>/``: training and validation hold the lean features y and x as
+one uncompressed float32 .npy file each, in the directories ``<split>_y/`` (N, M) and
 ``<split>_x/`` (N, N_grid), so one frequency loads with a single sequential read. Rows
-of y and x correspond; their order is arbitrary. The test split additionally writes
-``test.h5`` with cleansc. y and A use the full vectorization (r_diag=False);
-r_diag=True selects rows of both. ``meta.npz`` holds A, the nominal transfer H for the
-operators built from H, and the settings of the frequency.
+of y and x correspond; their order is arbitrary. The test split is written once, as
+``test.h5`` (acoupipe's HDF5 layout, one group per scene with its idx) holding
+TEST_FEATURES: the evaluation needs y, x, the source strengths and locations for the
+level errors and the CLEAN-SC baseline of the same scene. y and A use the full
+vectorization (r_diag=False); r_diag=True selects rows of both. ``meta.npz`` holds A,
+the nominal transfer H for the operators built from H, and the settings of the frequency.
 
 A split is complete once all its outputs exist: they are written into a staging
 directory and moved into place afterwards, so an interrupted run continues with the
@@ -49,6 +51,7 @@ GEN_WORKERS = max(1, TASKS - 8)
 SAMPLES_PER_TASK = 64
 DATASET_SEED = 0
 FEATURES = ('y', 'x')
+TEST_FEATURES = ('x', 'y', 'cleansc', 'source_strength', 'source_locations')
 SIZES = {'training': TRAIN_SIZE, 'validation': VAL_SIZE, 'test': TEST_SIZE}
 
 
@@ -83,8 +86,9 @@ def write_split(dataset, split, size, path):
 
 def split_outputs(split):
     """Names of the files and directories a split writes into the frequency directory."""
-    names = [f'{split}_{feature}' for feature in FEATURES]
-    return [*names, 'test.h5'] if split == 'test' else names
+    if split == 'test':
+        return ['test.h5']
+    return [f'{split}_{feature}' for feature in FEATURES]
 
 
 def is_complete(path, split):
@@ -96,9 +100,12 @@ def store_split(dataset, split, path):
     """Write all outputs of a split into a staging directory, then move them into path."""
     staging = os.path.join(path, f'.{split}.partial')
     shutil.rmtree(staging, ignore_errors=True)
-    write_split(dataset, split, SIZES[split], staging)
     if split == 'test':
-        dataset.save_h5(['x', 'y', 'cleansc'], size=SIZES[split], split=split, name=os.path.join(staging, 'test.h5'))
+        os.makedirs(staging)
+        name = os.path.join(staging, 'test.h5')
+        dataset.save_h5(list(TEST_FEATURES), size=SIZES[split], split=split, name=name)
+    else:
+        write_split(dataset, split, SIZES[split], staging)
     for name in split_outputs(split):
         target = os.path.join(path, name)
         if os.path.isdir(target):

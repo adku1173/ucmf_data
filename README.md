@@ -60,8 +60,9 @@ uv run python -m ucmf_data.store_training_xy test       # only the test split
 ```
 
 Writes `meta.npz` (shared `A`, `he`, frequencies and settings) and the chosen
-splits (`x`, `y` as float32 `.npy`); the test split also writes `test.h5`
-(`x`, `y`, `cleansc`). Training and validation cover the FFT bins with
+splits: training and validation as float32 `.npy` (`x`, `y`), the test split only as
+`test.h5` (one group per scene: `idx`, `x`, `y`, `cleansc`, `source_strength`,
+`source_locations`), so test scenes keep everything the evaluation needs together. Training and validation cover the FFT bins with
 4 <= He <= 16 plus the first bin with He >= 2 and the last below Nyquist; test
 covers all bins in between. Splits that are already complete are skipped. Output path
 and sizes are set at the top of `src/ucmf_data/store_training_xy.py`.
@@ -76,6 +77,9 @@ train = stored.load_band(root, 4.0, 16.0, size=100_000, seed=0, split='training'
 # train['y'], train['x']: rows grouped by frequency, rows per frequency drawn with weight 1/He
 # train['index']: bank entry of every row, i.e. its frequency's position in stored.band_he
 ```
+
+The test split loads with `stored.load_test(root, he)`: float32 arrays ordered by `idx`,
+`source_strength` (N, J_max) and `source_locations` (N, 3, J_max) padded with NaN.
 
 All lookups are per split, as test covers more frequencies than training and validation;
 bank and band must use the same split. `load_bank(..., feature='A')` gives the dense sensing matrices instead. The files hold the

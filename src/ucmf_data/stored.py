@@ -2,7 +2,9 @@
 
 The splits cover different frequencies (test more than training and validation), so
 every lookup is per split: a frequency is stored for a split if its directory
-``he_<He>/`` holds ``meta.npz`` and the directories ``<split>_y/`` and ``<split>_x/``.
+``he_<He>/`` holds ``meta.npz`` and the directories ``<split>_y/`` and ``<split>_x/``,
+or ``test.h5`` for the test split. Training and validation load with ``load_frequency``
+and ``load_band``, the test split with ``load_test``.
 Arrays are returned as float32 NumPy arrays; rows of y and x correspond. The files hold
 the full vectorization (r_diag=False); r_diag=True drops the CSM diagonal rows of y and A
 while loading (kept_rows). H is independent of r_diag, which ucmf's CMF operators take.
@@ -17,15 +19,16 @@ from pathlib import Path
 
 from ucmf_data.vectorization import kept_rows
 
+import h5py
 import numpy as np
 
 FEATURES = ('y', 'x')
 
 
 def holds_split(directory, split):
-    """Whether a frequency directory holds meta.npz and both features of a split."""
-    names = ['meta.npz', *(f'{split}_{feature}' for feature in FEATURES)]
-    return all((directory / name).exists() for name in names)
+    """Whether a frequency directory holds meta.npz and the files of a split (test: test.h5)."""
+    files = ['test.h5'] if split == 'test' else [f'{split}_{feature}' for feature in FEATURES]
+    return all((directory / name).exists() for name in ['meta.npz', *files])
 
 
 def stored_he(root, split):
@@ -64,6 +67,32 @@ def load_frequency(root, he, split, r_diag=False):
     """Load all rows of the stored frequency nearest to he as {'y': (N, M_eff), 'x': (N, N_grid)}."""
     directory = frequency_dir(root, he, split)
     return {feature: read_rows(directory, split, feature, r_diag=r_diag) for feature in FEATURES}
+
+
+def load_test(root, he):
+    """Load test.h5 of the test frequency nearest to he, as float32 arrays in the order of idx.
+
+    Returns idx (N,), y (N, M), x (N, N_grid), cleansc (N, N_grid), source_strength (N, J_max)
+    and source_locations (N, 3, J_max); J_max is the largest source count, the missing sources
+    of a scene are NaN.
+    """
+    with h5py.File(frequency_dir(root, he, 'test') / 'test.h5', 'r') as file:
+        groups = sorted(file.values(), key=lambda group: int(group['idx'][()]))
+        scenes = [{name: dataset[()] for name, dataset in group.items()} for group in groups]
+    j_max = max(scene['source_strength'].shape[-1] for scene in scenes)
+    strength = np.full((len(scenes), j_max), np.nan, dtype=np.float32)
+    locations = np.full((len(scenes), 3, j_max), np.nan, dtype=np.float32)
+    for i, scene in enumerate(scenes):
+        j = scene['source_strength'].shape[-1]
+        strength[i, :j] = scene['source_strength'][0]
+        locations[i, :, :j] = scene['source_locations']
+    data = {name: np.stack([scene[name][0] for scene in scenes]).astype(np.float32) for name in ('y', 'x', 'cleansc')}
+    return {
+        'idx': np.array([scene['idx'] for scene in scenes]),
+        **data,
+        'source_strength': strength,
+        'source_locations': locations,
+    }
 
 
 def band_he(root, lo, hi, split):
