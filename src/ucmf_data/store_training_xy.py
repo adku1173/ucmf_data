@@ -35,7 +35,7 @@ import ray
 OUT = '/mnt/data/kujawski/promotion/synthetic'
 TRAIN_SIZE = 1_000_000  # 1_000_000 for the full dataset
 VAL_SIZE = 10_000
-TEST_SIZE = 10_000
+TEST_SIZE = 12_600
 TASKS = os.cpu_count()
 # Leave CPUs free for the downstream write stage; otherwise the generation actor
 # pool holds every CPU and the write stage starves (deadlock).
@@ -76,6 +76,7 @@ def write_frequency(he, path):
     )
     write_split(dataset, 'training', TRAIN_SIZE, path)
     write_split(dataset, 'validation', VAL_SIZE, path)
+    write_split(dataset, 'test', TEST_SIZE, path)
     dataset.save_h5(['x', 'y', 'cleansc'], size=TEST_SIZE, split='test', name=os.path.join(path, 'test.h5'))
     np.savez(
         os.path.join(path, 'meta.npz'),
