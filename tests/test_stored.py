@@ -9,29 +9,45 @@ from ucmf_data.vectorization import kept_rows, vectorize_csm
 import numpy as np
 import pytest
 
-HE = (2.0078, 4.0155, 4.0746, 30.1755)
+# Splits stored per frequency: 3.0118 only holds test, 30.1755 misses meta.npz (incomplete).
+SPLITS = {
+    2.0078: ('training', 'validation', 'test'),
+    3.0118: ('test',),
+    4.0155: ('training', 'validation'),
+    4.0746: ('training', 'validation'),
+    30.1755: ('training', 'validation'),
+}
 ROWS, M, N_GRID = 50, 9, 5  # M = 3 * 3: full vectorization of three microphones
 
 
 @pytest.fixture
 def root(tmp_path):
-    """Frequencies laid out like store_training_xy; y[i] = 1000 He + i, x = -y. The last one is incomplete."""
-    for he in HE:
+    """Frequencies laid out like store_training_xy; y[i] = 1000 He + i, x = -y."""
+    for he, splits in SPLITS.items():
         directory = tmp_path / f'he_{he:07.4f}'
-        for split in ('training', 'validation'):
+        for split in splits:
             y = (1000 * he + np.arange(ROWS))[:, None].repeat(M, axis=1).astype(np.float32)
             for feature, values in (('y', y), ('x', -y[:, :1].repeat(N_GRID, axis=1))):
                 (directory / f'{split}_{feature}').mkdir(parents=True)
                 np.save(directory / f'{split}_{feature}' / 'random_name_000000.npy', values)
-        if he != HE[-1]:
+        if he != 30.1755:
             H = np.full((3, N_GRID), he + 1j, dtype=np.complex64)
             A = np.full((M, N_GRID), he, dtype=np.float32) + np.arange(M)[:, None]
             np.savez(directory / 'meta.npz', H=H, A=A)
     return tmp_path
 
 
-def test_stored_he_lists_complete_frequencies(root):
-    np.testing.assert_allclose(stored.stored_he(root), HE[:-1])
+@pytest.mark.parametrize(
+    ('split', 'he'),
+    [('training', [2.0078, 4.0155, 4.0746]), ('validation', [2.0078, 4.0155, 4.0746]), ('test', [2.0078, 3.0118])],
+)
+def test_stored_he_lists_complete_frequencies_of_the_split(root, split, he):
+    np.testing.assert_allclose(stored.stored_he(root, split), he)
+
+
+def test_load_frequency_skips_frequencies_without_the_split(root):
+    np.testing.assert_allclose(stored.load_frequency(root, 3.0, 'test')['y'][0, 0], 1000 * 3.0118, rtol=1e-6)
+    np.testing.assert_allclose(stored.load_frequency(root, 3.0, 'training')['y'][0, 0], 1000 * 2.0078, rtol=1e-6)
 
 
 def test_load_frequency_takes_nearest_bin(root):
@@ -52,17 +68,17 @@ def test_load_band_reads_first_rows_per_frequency(root):
 
 
 def test_load_bank_stacks_the_band_in_band_order(root):
-    np.testing.assert_allclose(stored.band_he(root, 4.0, 16.0), [4.0155, 4.0746])
-    H, A = stored.load_bank(root, 4.0, 16.0), stored.load_bank(root, 4.0, 16.0, 'A')
+    np.testing.assert_allclose(stored.band_he(root, 4.0, 16.0, 'training'), [4.0155, 4.0746])
+    H, A = stored.load_bank(root, 4.0, 16.0, 'training'), stored.load_bank(root, 4.0, 16.0, 'training', 'A')
     assert H.shape == (2, 3, N_GRID) and H.dtype == np.complex64 and A.shape == (2, M, N_GRID)
     np.testing.assert_allclose(H[:, 0, 0].real, [4.0155, 4.0746], rtol=1e-6)
 
 
 def test_load_band_index_points_to_the_bank_entry_of_each_row(root):
     data = stored.load_band(root, 0.0, 16.0, 40, 2, 'training')
-    bank_he = stored.band_he(root, 0.0, 16.0)
+    bank_he = stored.band_he(root, 0.0, 16.0, 'training')
     np.testing.assert_allclose(bank_he[data['index']], data['he'], rtol=1e-6)
-    H = stored.load_bank(root, 0.0, 16.0)
+    H = stored.load_bank(root, 0.0, 16.0, 'training')
     np.testing.assert_allclose(H[data['index'], 0, 0].real, data['he'], rtol=1e-6)
 
 
@@ -82,9 +98,11 @@ def test_r_diag_drops_the_diagonal_rows_of_y_and_a(root):
     np.testing.assert_array_equal(reduced['x'], full['x'])
     reduced_frequency = stored.load_frequency(root, 4.0, 'training', r_diag=True)['y']
     np.testing.assert_array_equal(reduced_frequency, stored.load_frequency(root, 4.0, 'training')['y'][:, rows])
-    A = stored.load_bank(root, 0.0, 16.0, 'A')
-    np.testing.assert_array_equal(stored.load_bank(root, 0.0, 16.0, 'A', r_diag=True), A[:, rows])
-    np.testing.assert_array_equal(stored.load_bank(root, 0.0, 16.0, r_diag=True), stored.load_bank(root, 0.0, 16.0))
+    A = stored.load_bank(root, 0.0, 16.0, 'training', 'A')
+    np.testing.assert_array_equal(stored.load_bank(root, 0.0, 16.0, 'training', 'A', r_diag=True), A[:, rows])
+    np.testing.assert_array_equal(
+        stored.load_bank(root, 0.0, 16.0, 'training', r_diag=True), stored.load_bank(root, 0.0, 16.0, 'training')
+    )
 
 
 def test_load_band_weights_rows_by_inverse_he(root):

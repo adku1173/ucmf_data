@@ -1,13 +1,15 @@
 """Load the single-frequency datasets written by ``store_training_xy``.
 
-Only complete frequencies count, i.e. directories ``he_<He>/`` holding ``meta.npz``.
+The splits cover different frequencies (test more than training and validation), so
+every lookup is per split: a frequency is stored for a split if its directory
+``he_<He>/`` holds ``meta.npz`` and the directories ``<split>_y/`` and ``<split>_x/``.
 Arrays are returned as float32 NumPy arrays; rows of y and x correspond. The files hold
 the full vectorization (r_diag=False); r_diag=True drops the CSM diagonal rows of y and A
 while loading (kept_rows). H is independent of r_diag, which ucmf's CMF operators take.
 
 A band of frequencies is a bank of dictionaries for training: ``load_bank`` stacks one
 dictionary per frequency of the band, and ``load_band`` gives every row the position
-``index`` of its frequency in that bank (both ordered by ``band_he``).
+``index`` of its frequency in that bank (both ordered by ``band_he`` of the same split).
 """
 
 from math import isqrt
@@ -20,14 +22,22 @@ import numpy as np
 FEATURES = ('y', 'x')
 
 
-def stored_he(root):
-    """Sorted Helmholtz numbers of all complete frequencies under root."""
-    return np.array(sorted(float(meta.parent.name[3:]) for meta in Path(root).glob('he_*/meta.npz')))
+def holds_split(directory, split):
+    """Whether a frequency directory holds meta.npz and both features of a split."""
+    names = ['meta.npz', *(f'{split}_{feature}' for feature in FEATURES)]
+    return all((directory / name).exists() for name in names)
 
 
-def frequency_dir(root, he):
-    """Directory of the stored frequency nearest to he; it also holds meta.npz and test.h5."""
-    axis = stored_he(root)
+def stored_he(root, split):
+    """Sorted Helmholtz numbers of all frequencies under root stored for a split."""
+    return np.array(
+        sorted(float(directory.name[3:]) for directory in Path(root).glob('he_*') if holds_split(directory, split))
+    )
+
+
+def frequency_dir(root, he, split):
+    """Directory of the frequency stored for a split nearest to he; it also holds meta.npz."""
+    axis = stored_he(root, split)
     return directory_of(root, axis[np.argmin(np.abs(axis - he))])
 
 
@@ -52,25 +62,25 @@ def read_rows(directory, split, feature, size=None, r_diag=False):
 
 def load_frequency(root, he, split, r_diag=False):
     """Load all rows of the stored frequency nearest to he as {'y': (N, M_eff), 'x': (N, N_grid)}."""
-    directory = frequency_dir(root, he)
+    directory = frequency_dir(root, he, split)
     return {feature: read_rows(directory, split, feature, r_diag=r_diag) for feature in FEATURES}
 
 
-def band_he(root, lo, hi):
-    """Ascending Helmholtz numbers of the stored frequencies with lo <= He <= hi; the bank order."""
-    axis = stored_he(root)
+def band_he(root, lo, hi, split):
+    """Ascending Helmholtz numbers of the frequencies stored for a split with lo <= He <= hi; the bank order."""
+    axis = stored_he(root, split)
     return axis[(axis >= lo) & (axis <= hi)]
 
 
-def load_bank(root, lo, hi, feature='H', r_diag=False):
-    """Stack one dictionary per frequency of the band, in the order of band_he.
+def load_bank(root, lo, hi, split, feature='H', r_diag=False):
+    """Stack one dictionary per frequency of the band of a split, in the order of band_he.
 
     feature 'H' gives the nominal transfer (K, M, N_grid) complex64 for ucmf's CMF
     operators (independent of r_diag), 'A' the dense sensing matrix (K, M_eff, N_grid)
     float32 for MatrixMult, without the diagonal rows for r_diag.
     """
     arrays = []
-    for he in band_he(root, lo, hi):
+    for he in band_he(root, lo, hi, split):
         with np.load(directory_of(root, he) / 'meta.npz') as meta:
             arrays.append(meta[feature])
     bank = np.stack(arrays)
@@ -78,7 +88,7 @@ def load_bank(root, lo, hi, feature='H', r_diag=False):
 
 
 def load_band(root, lo, hi, size, seed, split, r_diag=False):
-    """Load size rows of the stored frequencies with lo <= He <= hi.
+    """Load size rows of the frequencies stored for a split with lo <= He <= hi.
 
     The number of rows per frequency is drawn with weights 1/He (log-uniform in He,
     as the bins are equally spaced); each frequency contributes the first rows of its
@@ -87,7 +97,7 @@ def load_band(root, lo, hi, size, seed, split, r_diag=False):
     the drawn number of rows. 'index' (size,) holds the position of each row's frequency
     in band_he, i.e. its entry in the bank of load_bank. r_diag drops the diagonal rows of y.
     """
-    band = band_he(root, lo, hi)
+    band = band_he(root, lo, hi, split)
     weights = 1.0 / band
     counts = np.random.default_rng(seed).multinomial(size, weights / weights.sum())
     data = {

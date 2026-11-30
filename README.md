@@ -55,26 +55,30 @@ analytic model at the measured FFT bins.
 ## Writing the band [4, 16] dataset
 
 ```bash
-uv run python -m ucmf_data.store_training_xy
+uv run python -m ucmf_data.store_training_xy            # all splits
+uv run python -m ucmf_data.store_training_xy test       # only the test split
 ```
 
-Writes `meta.npz` (shared `A`, `he`, frequencies and settings), the
-train/validation splits (`x`, `y` as float32, sharded Parquet) and `test.h5`
-(`x`, `y`, `cleansc`). Output path and sizes are set at the top of
-`src/ucmf_data/store_training_xy.py`.
+Writes `meta.npz` (shared `A`, `he`, frequencies and settings) and the chosen
+splits (`x`, `y` as float32 `.npy`); the test split also writes `test.h5`
+(`x`, `y`, `cleansc`). Training and validation cover the FFT bins with
+4 <= He <= 16 plus the first bin with He >= 2 and the last below Nyquist; test
+covers all bins in between. Splits that are already complete are skipped. Output path
+and sizes are set at the top of `src/ucmf_data/store_training_xy.py`.
 
 ## Loading a band for training
 
 ```python
 from ucmf_data import stored
 
-H = stored.load_bank(root, 4.0, 16.0)  # (K, M, N_grid): one dictionary per frequency of the band
+H = stored.load_bank(root, 4.0, 16.0, 'training')  # (K, M, N_grid): one dictionary per frequency of the band
 train = stored.load_band(root, 4.0, 16.0, size=100_000, seed=0, split='training')
 # train['y'], train['x']: rows grouped by frequency, rows per frequency drawn with weight 1/He
 # train['index']: bank entry of every row, i.e. its frequency's position in stored.band_he
 ```
 
-`load_bank(..., feature='A')` gives the dense sensing matrices instead. The files hold the
+All lookups are per split, as test covers more frequencies than training and validation;
+bank and band must use the same split. `load_bank(..., feature='A')` gives the dense sensing matrices instead. The files hold the
 full vectorization; `r_diag=True` in `load_band`, `load_frequency` and `load_bank(..., 'A')`
 drops the CSM diagonal rows of `y` and `A` (`vectorization.kept_rows`). `H` does not depend
 on it. In ucmf, pass `H` as `operator_kwargs={'H': H, 'r_diag': r_diag}` with the same

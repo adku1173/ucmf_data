@@ -1,21 +1,27 @@
-"""Write one dataset per FFT bin: all bins with 4 <= He <= 16, the first bin with
-He >= 2 and the last bin below Nyquist.
+"""Write one dataset per FFT bin. The test split covers all bins from the first with
+He >= 2 up to the last below Nyquist; training and validation cover the bins with
+4 <= He <= 16 plus these first and last bins.
 
-Run with: uv run python -m ucmf_data.store_training_xy
+Run with: uv run python -m ucmf_data.store_training_xy [training] [validation] [test]
 
-Every frequency is simulated on its own and written to ``OUT/he_<He>/``: the splits
-training/validation hold the lean features y and x as one uncompressed float32 .npy
-file each, in the directories ``<split>_y/`` (N, M) and ``<split>_x/`` (N, N_grid), so
-one frequency loads with a single sequential read. Rows of y and x correspond; their
-order is arbitrary. The test split adds cleansc and is written as HDF5. y and A use
-the full vectorization (r_diag=False); r_diag=True selects rows of both. ``meta.npz``
-holds A, the nominal transfer H for the operators built from H, and the settings of
-the frequency; it is written last and marks the frequency as complete, so an
-interrupted run continues with the first incomplete frequency.
-Generation is parallelized with Ray across ``GEN_WORKERS`` workers.
+Without arguments all splits are written. Every frequency is simulated on its own and
+written to ``OUT/he_<He>/``: each split holds the lean features y and x as one
+uncompressed float32 .npy file each, in the directories ``<split>_y/`` (N, M) and
+``<split>_x/`` (N, N_grid), so one frequency loads with a single sequential read. Rows
+of y and x correspond; their order is arbitrary. The test split additionally writes
+``test.h5`` with cleansc. y and A use the full vectorization (r_diag=False);
+r_diag=True selects rows of both. ``meta.npz`` holds A, the nominal transfer H for the
+operators built from H, and the settings of the frequency.
+
+A split is complete once all its outputs exist: they are written into a staging
+directory and moved into place afterwards, so an interrupted run continues with the
+first incomplete split. Generation is parallelized with Ray across ``GEN_WORKERS``
+workers.
 """
 
+import argparse
 import os
+import shutil
 
 # Keep every Ray worker single-threaded (see DistributedPipeline warning).
 for _var in ('NUMBA_NUM_THREADS', 'OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS'):
@@ -43,13 +49,23 @@ GEN_WORKERS = max(1, TASKS - 8)
 SAMPLES_PER_TASK = 64
 DATASET_SEED = 0
 FEATURES = ('y', 'x')
+SIZES = {'training': TRAIN_SIZE, 'validation': VAL_SIZE, 'test': TEST_SIZE}
 
 
-def he_bins(parameters):
-    """FFT-bin Helmholtz numbers: all with 4 <= He <= 16, the first with He >= 2, the last below Nyquist."""
+def he_axis(parameters):
+    """FFT-bin Helmholtz numbers from the first with He >= 2 up to the last below Nyquist."""
     step = parameters.fs / parameters.block_size * parameters.aperture / parameters.c
-    he = np.arange(int(np.ceil(2.0 / step)), parameters.block_size // 2) * step
-    return np.concatenate([he[:1], he[(he >= 4.0) & (he <= 16.0)], he[-1:]])
+    return np.arange(int(np.ceil(2.0 / step)), parameters.block_size // 2) * step
+
+
+def in_split(he, split):
+    """Mask of the bins of he_axis written for a split: test all of them, training and
+    validation those with 4 <= He <= 16 plus the first and the last."""
+    if split == 'test':
+        return np.ones(he.size, dtype=bool)
+    mask = (he >= 4.0) & (he <= 16.0)
+    mask[[0, -1]] = True
+    return mask
 
 
 def single_frequency(batch):
@@ -65,19 +81,44 @@ def write_split(dataset, split, size, path):
         rows.write_numpy(os.path.join(path, f'{split}_{feature}'), column=feature)
 
 
-def write_frequency(he, path):
-    """Simulate and write all splits of one He bin; skip it if meta.npz marks it complete."""
-    if os.path.exists(os.path.join(path, 'meta.npz')):
+def split_outputs(split):
+    """Names of the files and directories a split writes into the frequency directory."""
+    names = [f'{split}_{feature}' for feature in FEATURES]
+    return [*names, 'test.h5'] if split == 'test' else names
+
+
+def is_complete(path, split):
+    """Whether all outputs of a split exist in the frequency directory."""
+    return all(os.path.exists(os.path.join(path, name)) for name in split_outputs(split))
+
+
+def store_split(dataset, split, path):
+    """Write all outputs of a split into a staging directory, then move them into path."""
+    staging = os.path.join(path, f'.{split}.partial')
+    shutil.rmtree(staging, ignore_errors=True)
+    write_split(dataset, split, SIZES[split], staging)
+    if split == 'test':
+        dataset.save_h5(['x', 'y', 'cleansc'], size=SIZES[split], split=split, name=os.path.join(staging, 'test.h5'))
+    for name in split_outputs(split):
+        target = os.path.join(path, name)
+        if os.path.isdir(target):
+            shutil.rmtree(target)
+        os.replace(os.path.join(staging, name), target)
+    os.rmdir(staging)
+
+
+def write_frequency(he, path, splits):
+    """Simulate and write the incomplete ones of the given splits of one He bin, then meta.npz."""
+    pending = [split for split in splits if not is_complete(path, split)]
+    if not pending:
         return
     os.makedirs(path, exist_ok=True)
     parameters = Parameters(he=he)
     dataset = Dataset(
         config=Config(parameters=parameters), tasks=GEN_WORKERS, samples_per_task=SAMPLES_PER_TASK, seed=DATASET_SEED
     )
-    write_split(dataset, 'training', TRAIN_SIZE, path)
-    write_split(dataset, 'validation', VAL_SIZE, path)
-    write_split(dataset, 'test', TEST_SIZE, path)
-    dataset.save_h5(['x', 'y', 'cleansc'], size=TEST_SIZE, split='test', name=os.path.join(path, 'test.h5'))
+    for split in pending:
+        store_split(dataset, split, path)
     np.savez(
         os.path.join(path, 'meta.npz'),
         A=sensing_matrix(parameters, {})[0].astype(np.float32),  # (M_eff, N_grid)
@@ -96,10 +137,23 @@ def write_frequency(he, path):
     )
 
 
+def parse_splits():
+    """Splits named on the command line in the order of SIZES; all splits if none is named."""
+    parser = argparse.ArgumentParser(description='Write the single-frequency datasets.')
+    parser.add_argument('splits', nargs='*', choices=list(SIZES), help='splits to write (default: all)')
+    named = parser.parse_args().splits
+    return [split for split in SIZES if split in named or not named]
+
+
 def main():
+    splits = parse_splits()
     ray.init(num_cpus=TASKS, ignore_reinit_error=True)
-    for he in he_bins(Parameters()):
-        write_frequency(he, os.path.join(OUT, f'he_{he:07.4f}'))
+    he = he_axis(Parameters())
+    masks = {split: in_split(he, split) for split in splits}
+    for i, value in enumerate(he):
+        chosen = [split for split in splits if masks[split][i]]
+        if chosen:
+            write_frequency(value, os.path.join(OUT, f'he_{value:07.4f}'), chosen)
 
 
 if __name__ == '__main__':
