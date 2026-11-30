@@ -9,9 +9,9 @@ written to ``OUT/he_<He>/``: training and validation hold the lean features y an
 one uncompressed float32 .npy file each, in the directories ``<split>_y/`` (N, M) and
 ``<split>_x/`` (N, N_grid), so one frequency loads with a single sequential read. Rows
 of y and x correspond; their order is arbitrary. The test split is written once, as
-``test.h5`` (acoupipe's HDF5 layout, one group per scene with its idx) holding
-TEST_FEATURES: the evaluation needs y, x, the source strengths and locations for the
-level errors and the CLEAN-SC baseline of the same scene. y and A use the full
+``test.h5`` holding TEST_FEATURES column-wise in the order of idx (see write_test): the
+evaluation needs y, x, the source strengths and locations for the level errors and the
+CLEAN-SC baseline of the same scene, and loads them with a few reads. y and A use the full
 vectorization (r_diag=False); r_diag=True selects rows of both. ``meta.npz`` holds A,
 the nominal transfer H for the operators built from H, and the settings of the frequency.
 
@@ -37,6 +37,7 @@ from acoupipe.datasets import Dataset
 from ucmf_data import Config, Parameters
 from ucmf_data.features import frequencies, nominal_transfer, sensing_matrix
 
+import h5py
 import numpy as np
 import ray
 
@@ -84,6 +85,33 @@ def write_split(dataset, split, size, path):
         rows.write_numpy(os.path.join(path, f'{split}_{feature}'), column=feature)
 
 
+def padded(arrays, j_max):
+    """Stack arrays (..., J) of different J into (N, ..., j_max), NaN beyond the J of each."""
+    out = np.full((len(arrays), *arrays[0].shape[:-1], j_max), np.nan)
+    for row, array in zip(out, arrays, strict=True):
+        row[..., : array.shape[-1]] = array
+    return out
+
+
+def write_test(dataset, size, name):
+    """Generate the test split once and write it column-wise to the HDF5 file name, in float64.
+
+    Rows follow idx (N,). x, y and cleansc lose the frequency axis; source_strength (N, J_max)
+    and source_locations (N, 3, J_max) are NaN beyond the source count of a scene, J_max the
+    largest count of the split.
+    """
+    rows = dataset.get_ray_dataset(list(TEST_FEATURES), size=size, split='test').take_all()
+    rows = sorted(rows, key=lambda row: row['idx'])
+    strength = [row['source_strength'][0] for row in rows]
+    j_max = max(values.size for values in strength)
+    with h5py.File(name, 'w') as file:
+        file['idx'] = np.array([row['idx'] for row in rows])
+        for feature in ('x', 'y', 'cleansc'):
+            file[feature] = np.stack([row[feature][0] for row in rows])
+        file['source_strength'] = padded(strength, j_max)
+        file['source_locations'] = padded([row['source_locations'] for row in rows], j_max)
+
+
 def split_outputs(split):
     """Names of the files and directories a split writes into the frequency directory."""
     if split == 'test':
@@ -102,8 +130,7 @@ def store_split(dataset, split, path):
     shutil.rmtree(staging, ignore_errors=True)
     if split == 'test':
         os.makedirs(staging)
-        name = os.path.join(staging, 'test.h5')
-        dataset.save_h5(list(TEST_FEATURES), size=SIZES[split], split=split, name=name)
+        write_test(dataset, SIZES[split], os.path.join(staging, 'test.h5'))
     else:
         write_split(dataset, split, SIZES[split], staging)
     for name in split_outputs(split):

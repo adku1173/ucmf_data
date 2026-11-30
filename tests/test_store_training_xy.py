@@ -5,6 +5,7 @@ from pathlib import Path
 from ucmf_data import Parameters
 from ucmf_data import store_training_xy as store
 
+import h5py
 import numpy as np
 import pytest
 import ray
@@ -12,18 +13,25 @@ import ray
 SIZE, M, N_GRID = 12, 4, 5
 
 
+def scene(i):
+    """All features of scene i of one frequency (float64); it has i % 3 + 1 sources."""
+    j = i % 3 + 1
+    return {
+        'idx': i,
+        'y': np.full((1, M), 10.0 * i),
+        'x': np.full((1, N_GRID), -10.0 * i),
+        'cleansc': np.full((1, N_GRID), 2.0 * i),
+        'source_strength': np.full((1, j), 3.0 * i),
+        'source_locations': np.full((3, j), 4.0 * i),
+    }
+
+
 class FakeDataset:
-    """Stands in for acoupipe's Dataset: unordered float64 rows of one frequency."""
+    """Stands in for acoupipe's Dataset: the requested features of unordered scenes."""
 
     def get_ray_dataset(self, features, size, split):
         rows = np.random.default_rng(0).permutation(size)
-        return ray.data.from_items(
-            [{'idx': i, 'y': np.full((1, M), 10.0 * i), 'x': np.full((1, N_GRID), -10.0 * i)} for i in rows]
-        )
-
-    def save_h5(self, features, size, name, split):
-        self.h5_call = (features, size, split)
-        Path(name).write_bytes(b'')
+        return ray.data.from_items([{name: scene(i)[name] for name in ['idx', *features]} for i in rows])
 
 
 @pytest.fixture(scope='module')
@@ -58,15 +66,25 @@ def test_store_split_moves_outputs_in_place_and_marks_split_complete(tmp_path, r
     assert load(tmp_path / 'training_y').shape == (SIZE, M)
 
 
-def test_store_split_writes_the_test_split_only_as_test_h5(tmp_path, monkeypatch):
+def test_store_split_writes_the_test_split_column_wise_in_idx_order(tmp_path, ray_session, monkeypatch):
     monkeypatch.setitem(store.SIZES, 'test', SIZE)
-    dataset = FakeDataset()
-    store.store_split(dataset, 'test', tmp_path)
-    assert sorted(p.name for p in tmp_path.iterdir()) == ['test.h5']
-    assert store.is_complete(tmp_path, 'test')
-    features, size, split = dataset.h5_call
-    assert set(features) == {'x', 'y', 'cleansc', 'source_strength', 'source_locations'}
-    assert (size, split) == (SIZE, 'test')
+    store.store_split(FakeDataset(), 'test', tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['test.h5'] and store.is_complete(tmp_path, 'test')
+    with h5py.File(tmp_path / 'test.h5') as file:
+        assert sorted(file) == sorted(['idx', *store.TEST_FEATURES])
+        data = {name: file[name][()] for name in file}
+    idx = np.arange(SIZE)
+    np.testing.assert_array_equal(data['idx'], idx)
+    assert all(data[name].dtype == np.float64 for name in store.TEST_FEATURES)
+    np.testing.assert_array_equal(data['y'], 10.0 * idx[:, None].repeat(M, axis=1))
+    np.testing.assert_array_equal(data['x'][:, 0], -10.0 * idx)
+    np.testing.assert_array_equal(data['cleansc'], 2.0 * idx[:, None].repeat(N_GRID, axis=1))
+    present = np.arange(3) < (idx % 3 + 1)[:, None]  # (N, J_max)
+    assert data['source_strength'].shape == (SIZE, 3) and data['source_locations'].shape == (SIZE, 3, 3)
+    np.testing.assert_array_equal(np.isnan(data['source_strength']), ~present)
+    np.testing.assert_array_equal(data['source_strength'][present], (3.0 * idx[:, None].repeat(3, 1))[present])
+    np.testing.assert_array_equal(np.isnan(data['source_locations']), ~present[:, None].repeat(3, axis=1))
+    np.testing.assert_array_equal(data['source_locations'][:, 2][present], (4.0 * idx[:, None].repeat(3, 1))[present])
 
 
 @pytest.mark.parametrize(

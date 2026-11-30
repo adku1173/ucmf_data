@@ -23,6 +23,7 @@ import h5py
 import numpy as np
 
 FEATURES = ('y', 'x')
+TEST_FEATURES = ('idx', 'y', 'x', 'cleansc', 'source_strength', 'source_locations')
 
 
 def holds_split(directory, split):
@@ -70,29 +71,15 @@ def load_frequency(root, he, split, r_diag=False):
 
 
 def load_test(root, he):
-    """Load test.h5 of the test frequency nearest to he, as float32 arrays in the order of idx.
+    """Load test.h5 of the test frequency nearest to he: idx (N,) and float32 arrays.
 
-    Returns idx (N,), y (N, M), x (N, N_grid), cleansc (N, N_grid), source_strength (N, J_max)
-    and source_locations (N, 3, J_max); J_max is the largest source count, the missing sources
-    of a scene are NaN.
+    The file (store_training_xy.write_test) holds the scenes column-wise in the order of idx:
+    y (N, M), x and cleansc (N, N_grid), source_strength (N, J_max) and source_locations
+    (N, 3, J_max), NaN for the missing sources of a scene.
     """
     with h5py.File(frequency_dir(root, he, 'test') / 'test.h5', 'r') as file:
-        groups = sorted(file.values(), key=lambda group: int(group['idx'][()]))
-        scenes = [{name: dataset[()] for name, dataset in group.items()} for group in groups]
-    j_max = max(scene['source_strength'].shape[-1] for scene in scenes)
-    strength = np.full((len(scenes), j_max), np.nan, dtype=np.float32)
-    locations = np.full((len(scenes), 3, j_max), np.nan, dtype=np.float32)
-    for i, scene in enumerate(scenes):
-        j = scene['source_strength'].shape[-1]
-        strength[i, :j] = scene['source_strength'][0]
-        locations[i, :, :j] = scene['source_locations']
-    data = {name: np.stack([scene[name][0] for scene in scenes]).astype(np.float32) for name in ('y', 'x', 'cleansc')}
-    return {
-        'idx': np.array([scene['idx'] for scene in scenes]),
-        **data,
-        'source_strength': strength,
-        'source_locations': locations,
-    }
+        data = {name: file[name][()] for name in TEST_FEATURES}
+    return {name: value if name == 'idx' else value.astype(np.float32) for name, value in data.items()}
 
 
 def band_he(root, lo, hi, split):

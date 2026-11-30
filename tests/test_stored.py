@@ -23,17 +23,16 @@ TEST_SCENES = 12  # scene i of test.h5 has i % 3 + 1 sources
 
 
 def write_test_h5(path, he):
-    """test.h5 in acoupipe's layout: one group per scene, created in shuffled order; y = 1000 He + idx."""
+    """test.h5 column-wise like write_test, float64; y = 1000 He + idx, NaN beyond the sources."""
+    idx = np.arange(TEST_SCENES)
+    present = np.arange(3) < (idx % 3 + 1)[:, None]  # (N, J_max)
     with h5py.File(path, 'w') as file:
-        for i in np.random.default_rng(0).permutation(TEST_SCENES):
-            group = file.create_group(str(i))
-            j = i % 3 + 1
-            group['idx'] = i
-            group['y'] = np.full((1, M), 1000 * he + i)
-            group['x'] = np.full((1, N_GRID), -float(i))
-            group['cleansc'] = np.full((1, N_GRID), 2.0 * i)
-            group['source_strength'] = np.full((1, j), 3.0 * i)
-            group['source_locations'] = np.full((3, j), 4.0 * i)
+        file['idx'] = idx
+        file['y'] = (1000 * he + idx)[:, None].repeat(M, axis=1).astype(np.float64)
+        file['x'] = -idx[:, None].repeat(N_GRID, axis=1).astype(np.float64)
+        file['cleansc'] = 2.0 * idx[:, None].repeat(N_GRID, axis=1)
+        file['source_strength'] = np.where(present, 3.0 * idx[:, None], np.nan)
+        file['source_locations'] = np.where(present[:, None], 4.0 * idx[:, None, None], np.nan).repeat(3, axis=1)
 
 
 @pytest.fixture
@@ -70,7 +69,7 @@ def test_lookups_skip_frequencies_without_the_split(root):
     np.testing.assert_allclose(stored.load_frequency(root, 3.0, 'training')['y'][0, 0], 1000 * 2.0078, rtol=1e-6)
 
 
-def test_load_test_orders_scenes_by_idx_and_pads_sources_with_nan(root):
+def test_load_test_reads_all_columns_as_float32(root):
     data = stored.load_test(root, 2.0)
     idx = np.arange(TEST_SCENES)
     np.testing.assert_array_equal(data['idx'], idx)
