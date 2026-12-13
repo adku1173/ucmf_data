@@ -107,7 +107,7 @@ def test_multiple_methods_share_csm_and_only_requested_outputs_are_retained(csm_
             assert result[name]['time'] >= 0
             np.testing.assert_allclose(result[name]['specific_level_error'], 0, atol=1e-12)
             np.testing.assert_array_equal(result[name]['solver_info']['iterations'], [2, 3])
-    _, metadata = config.get_features([first, second], f=None, num=0)
+    _, metadata = config.get_features([first, second])
     assert [feature.name for feature in metadata] == ['first', 'second']
     assert all(feature.dtype is dict for feature in metadata)
 

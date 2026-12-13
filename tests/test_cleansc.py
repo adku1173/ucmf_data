@@ -84,7 +84,7 @@ def test_csm_dependency_is_calculated_once_per_case(requested, monkeypatch):
     assert len(calls) == 2
     for result in results:
         assert set(result) == {'idx', *requested}
-    _, metadata = config.get_features(requested, f=None, num=0)
+    _, metadata = config.get_features(requested)
     assert [feature.name for feature in metadata] == requested
 
 

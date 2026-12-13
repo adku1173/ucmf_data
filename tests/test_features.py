@@ -121,18 +121,14 @@ def test_x_matches_acoupipe_targetmap():
     locations = np.array([[0.013, 0.075, 0.105], [0.024, 0.080, -0.047], [0.75, 0.75, 0.75]])
     parameters = Parameters(he=[4, 8], source_locations=locations, source_rms=np.array([2.0, 3.0, 4.0]))
     dataset = Dataset(config=FixedConfig(parameters=parameters))
-    sample = next(dataset.generate(features=['x', 'source_strength'], size=1, progress_bar=False))
-
-    def strength(sampler, data):
-        return {'strength': data['strength']}
-
-    expected = TargetmapFeature.get_targetmap(
-        sampler=None,
-        data={'loc': locations, 'strength': sample['source_strength']},
-        grid=rect_grid(),
-        strength_callable=strength,
-        name='targetmap',
-    )['targetmap']
+    sample = next(dataset.generate(features=['x'], size=1, progress_bar=False))
+    # Two FFT bins; the analytic strength rms**2 / (block_size/2 + 1) is the same at all bins.
+    spectra = PowerSpectraAnalytic(block_size=parameters.block_size, sample_freq=parameters.fs)
+    targetmap = TargetmapFeature(
+        freq_data=spectra, f=[1000.0, 2000.0], num=0, strength_type='analytic', grid=rect_grid(), name='targetmap'
+    )
+    data = {'loc': locations, 'prms_sq': parameters.source_rms**2}
+    expected = targetmap.get_feature_func()(sampler=None, data=data)['targetmap']
     np.testing.assert_array_equal(sample['x'], expected.reshape(2, -1))
 
 

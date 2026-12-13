@@ -68,7 +68,7 @@ def test_only_requested_features_are_emitted(features):
     config = fixed_config()
     result = sample(config, features)
     assert set(result) == {'idx', *features}
-    _, metadata = config.get_features(features, f=None, num=0)
+    _, metadata = config.get_features(features)
     assert [feature.name for feature in metadata] == features
     if 'x' in result:
         assert result['x'].shape == (2, 256)
@@ -139,15 +139,10 @@ def test_custom_feature_and_parameter_output():
 
 def test_frequency_selection_stays_in_parameters():
     config = fixed_config()
-    result = next(
-        Dataset(config=config).generate(
-            features=['source_strength'],
-            f=1000,
-            num=3,
-            size=1,
-            progress_bar=False,
-        )
-    )
+    # acoupipe's frequency selection f, num does not apply to the he-based features.
+    config.parameters.add_parameter('f', 1000.0)
+    config.parameters.add_parameter('num', 3)
+    result = sample(config, ['source_strength'])
     np.testing.assert_array_equal(result['source_strength'], np.tile(np.array([4, 9]) / 513, (2, 1)))
 
 

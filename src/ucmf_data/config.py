@@ -1,9 +1,7 @@
 """acoupipe configuration with the default CMF features."""
 
-from functools import partial
-
 from acoupipe.datasets import Config as AcoupipeConfig
-from acoupipe.datasets.features import Feature, create_feature, remove_unrequested
+from acoupipe.datasets.features import create_feature
 
 from ucmf_data.features import (
     analytic_reference_gain,
@@ -99,24 +97,20 @@ class Config(AcoupipeConfig):
 
         return create_feature(feature_func, name=name, shape=shape, dtype=dtype)
 
-    def _get_default_feature_source_strength(self, **_kwargs):
+    def _get_default_feature_source_strength(self):
         return self._feature('source_strength', source_strength, (None, None))
 
-    def _get_default_feature_x(self, **_kwargs):
+    def _get_default_feature_x(self):
         return self._feature('x', x, (None, None))
 
-    def _get_default_feature_csm(self, **_kwargs):
+    def _get_default_feature_csm(self):
         return self._feature('csm', csm, (None, None, None), np.complex128)
 
-    def _get_default_feature_y(self, **_kwargs):
+    def _get_default_feature_y(self):
         return self._feature('y', y, (None, None))
 
-    def _get_default_feature_A(self, **_kwargs):
+    def _get_default_feature_A(self):
         return self._feature('A', sensing_matrix, (None, None, None))
 
-    def _get_default_feature_cleansc(self, **_kwargs):
+    def _get_default_feature_cleansc(self):
         return self._feature('cleansc', cleansc, (None, None))
-
-    def get_cleanup_func(self, features):
-        keep = [feature.name if isinstance(feature, Feature) else feature for feature in features]
-        return partial(remove_unrequested, keep=keep)
