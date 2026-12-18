@@ -152,22 +152,56 @@ def csm(parameters, data):
     return np.array(result)
 
 
-def cleansc(parameters, data):
-    """Return CLEAN-SC maps (F, N) of the existing CSM, in the original He order.
-
-    Use nominal_mics, grid, ref and sound speed from the current ParameterSet.
-    Synthetic frequencies are exact; MIRACLE frequencies use the measured FFT
-    bins. CLEAN-SC always keeps the CSM diagonal (r_diag=False), independent of the
-    ParameterSet; other CLEAN-SC settings use Acoular defaults.
-    """
-    values = frequencies(parameters)
-    order = np.argsort(values)
-    spectra = ac.PowerSpectraImport(csm=data['csm'][order], frequencies=values[order])
-    steer = ac.SteeringVector(
+def steering(parameters):
+    """Return the Acoular steering vector of nominal_transfer: focus grid, nominal_mics, ref and sound speed."""
+    return ac.SteeringVector(
         grid=ac.ImportGrid(pos=parameters.focus_grid),
         mics=ac.MicGeom(pos_total=parameters.nominal_mics),
         env=ac.Environment(c=parameters.c),
         ref=parameters.ref,
     )
-    beamformer = ac.BeamformerCleansc(freq_data=spectra, steer=steer, r_diag=False, cached=False)
+
+
+def cleansc(parameters, data):
+    """Return CLEAN-SC maps (F, N) of the existing CSM, in the original He order.
+
+    Use the steering vector of the current ParameterSet (steering). Synthetic frequencies are
+    exact; MIRACLE frequencies use the measured FFT bins. CLEAN-SC always keeps the CSM diagonal
+    (r_diag=False), independent of the ParameterSet; other CLEAN-SC settings use Acoular defaults.
+    """
+    values = frequencies(parameters)
+    order = np.argsort(values)
+    spectra = ac.PowerSpectraImport(csm=data['csm'][order], frequencies=values[order])
+    beamformer = ac.BeamformerCleansc(freq_data=spectra, steer=steering(parameters), r_diag=False, cached=False)
     return np.asarray(beamformer.result[:])[np.argsort(order)]
+
+
+def reduction_mask(reduction, parameters, data, **traits):
+    """Return the focus-grid points (F, N) that an acoular.compression reduction keeps for the existing CSM.
+
+    One PowerSpectraImport per frequency, as DR-AE and DR-PE take only frequencies it resolves.
+    """
+    steer = steering(parameters)
+    return np.array(
+        [
+            reduction(
+                steer=steer, freq_data=ac.PowerSpectraImport(csm=matrix[None], frequencies=f), freq=f, **traits
+            ).mask
+            for matrix, f in zip(data['csm'], frequencies(parameters), strict=True)
+        ]
+    )
+
+
+def cg2_mask(parameters, data):
+    """Return the points (F, N) of positive diagonal-removed DAS power (CG2, threshold 0)."""
+    return reduction_mask(ac.CG2, parameters, data)
+
+
+def drae_mask(parameters, data):
+    """Return the points (F, N) kept by DR-AE with the true source count of the scene."""
+    return reduction_mask(ac.DRAE, parameters, data, n=data['source_strength'].shape[-1])
+
+
+def drpe_mask(parameters, data):
+    """Return the points (F, N) kept by DR-PE with the true source count of the scene."""
+    return reduction_mask(ac.DRPE, parameters, data, n=data['source_strength'].shape[-1])

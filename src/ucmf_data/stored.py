@@ -23,7 +23,17 @@ import h5py
 import numpy as np
 
 FEATURES = ('y', 'x')
-TEST_FEATURES = ('idx', 'y', 'x', 'cleansc', 'source_strength', 'source_locations')
+TEST_FEATURES = (
+    'idx',
+    'y',
+    'x',
+    'cleansc',
+    'source_strength',
+    'source_locations',
+    'cg2_mask',
+    'drae_mask',
+    'drpe_mask',
+)
 
 
 def holds_split(directory, split):
@@ -71,15 +81,16 @@ def load_frequency(root, he, split, r_diag=False):
 
 
 def load_test(root, he):
-    """Load test.h5 of the test frequency nearest to he: idx (N,) and float32 arrays.
+    """Load test.h5 of the test frequency nearest to he: idx (N,), the bool masks and float32 arrays.
 
     The file (store_training_xy.write_test) holds the scenes column-wise in the order of idx:
     y (N, M), x and cleansc (N, N_grid), source_strength (N, J_max) and source_locations
-    (N, 3, J_max), NaN for the missing sources of a scene.
+    (N, 3, J_max), NaN for the missing sources of a scene, and the points kept by the
+    dictionary reductions cg2_mask, drae_mask and drpe_mask (N, N_grid).
     """
     with h5py.File(frequency_dir(root, he, 'test') / 'test.h5', 'r') as file:
         data = {name: file[name][()] for name in TEST_FEATURES}
-    return {name: value if name == 'idx' else value.astype(np.float32) for name, value in data.items()}
+    return {name: value.astype(np.float32) if value.dtype == np.float64 else value for name, value in data.items()}
 
 
 def band_he(root, lo, hi, split):

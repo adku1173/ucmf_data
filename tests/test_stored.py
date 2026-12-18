@@ -23,7 +23,7 @@ TEST_SCENES = 12  # scene i of test.h5 has i % 3 + 1 sources
 
 
 def write_test_h5(path, he):
-    """test.h5 column-wise like write_test, float64; y = 1000 He + idx, NaN beyond the sources."""
+    """test.h5 column-wise like write_test, float64 but the bool masks; y = 1000 He + idx, NaN beyond the sources."""
     idx = np.arange(TEST_SCENES)
     present = np.arange(3) < (idx % 3 + 1)[:, None]  # (N, J_max)
     with h5py.File(path, 'w') as file:
@@ -33,6 +33,8 @@ def write_test_h5(path, he):
         file['cleansc'] = 2.0 * idx[:, None].repeat(N_GRID, axis=1)
         file['source_strength'] = np.where(present, 3.0 * idx[:, None], np.nan)
         file['source_locations'] = np.where(present[:, None], 4.0 * idx[:, None, None], np.nan).repeat(3, axis=1)
+        for name in ('cg2_mask', 'drae_mask', 'drpe_mask'):
+            file[name] = np.arange(N_GRID) < idx[:, None] % N_GRID
 
 
 @pytest.fixture
@@ -69,11 +71,14 @@ def test_lookups_skip_frequencies_without_the_split(root):
     np.testing.assert_allclose(stored.load_frequency(root, 3.0, 'training')['y'][0, 0], 1000 * 2.0078, rtol=1e-6)
 
 
-def test_load_test_reads_all_columns_as_float32(root):
+def test_load_test_reads_the_masks_as_bool_and_the_rest_as_float32(root):
     data = stored.load_test(root, 2.0)
     idx = np.arange(TEST_SCENES)
     np.testing.assert_array_equal(data['idx'], idx)
-    assert all(data[name].dtype == np.float32 for name in data if name != 'idx')
+    masks = ('cg2_mask', 'drae_mask', 'drpe_mask')
+    assert all(data[name].dtype == np.float32 for name in data if name not in ('idx', *masks))
+    assert all(data[name].dtype == bool for name in masks)
+    np.testing.assert_array_equal(data['drpe_mask'].sum(1), idx % N_GRID)
     assert data['y'].shape == (TEST_SCENES, M) and data['x'].shape == data['cleansc'].shape == (TEST_SCENES, N_GRID)
     np.testing.assert_allclose(data['y'][:, 0], 1000 * 2.0078 + idx, rtol=1e-6)
     np.testing.assert_array_equal(data['x'][:, 0], -idx)

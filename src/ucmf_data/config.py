@@ -6,8 +6,11 @@ from acoupipe.datasets.features import create_feature
 from ucmf_data.features import (
     analytic_reference_gain,
     analytic_transfer,
+    cg2_mask,
     cleansc,
     csm,
+    drae_mask,
+    drpe_mask,
     measured_transfer,
     sensing_matrix,
     source_strength,
@@ -22,12 +25,12 @@ import numpy as np
 
 
 class Config(AcoupipeConfig):
-    """Provide default scene samplers and source_strength, x, csm, y, A and cleansc by name.
+    """Provide default scene samplers and source_strength, x, csm, y, A, cleansc and the masks by name.
 
     Only requested outputs are retained. x and csm depend on source_strength;
-    y and cleansc reuse csm. A depends only on the ParameterSet. Dependencies
-    are shared regardless of request order. Frequencies and processing
-    settings always come from the current ParameterSet.
+    y, cleansc and the dictionary-reduction masks (cg2_mask, drae_mask, drpe_mask) reuse csm.
+    A depends only on the ParameterSet. Dependencies are shared regardless of request order.
+    Frequencies and processing settings always come from the current ParameterSet.
     MIRACLE parameters select measured transfer, synthetic parameters analytic.
     source_strength and transfer are referenced to the nominal ref; measured
     transfer is read once per case and also yields the reference gains.
@@ -87,7 +90,7 @@ class Config(AcoupipeConfig):
 
     def _feature(self, name, calculate, shape, dtype=np.float64):
         def feature_func(sampler, data):
-            if name in ('csm', 'y', 'cleansc'):
+            if name in ('csm', 'y', 'cleansc', 'cg2_mask', 'drae_mask', 'drpe_mask'):
                 self._csm(data)
             elif name != 'A':
                 self._source_strength(data)
@@ -114,3 +117,12 @@ class Config(AcoupipeConfig):
 
     def _get_default_feature_cleansc(self):
         return self._feature('cleansc', cleansc, (None, None))
+
+    def _get_default_feature_cg2_mask(self):
+        return self._feature('cg2_mask', cg2_mask, (None, None), bool)
+
+    def _get_default_feature_drae_mask(self):
+        return self._feature('drae_mask', drae_mask, (None, None), bool)
+
+    def _get_default_feature_drpe_mask(self):
+        return self._feature('drpe_mask', drpe_mask, (None, None), bool)

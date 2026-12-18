@@ -82,10 +82,14 @@ outputs exist (`stored.holds_split`).
     block): `y` (N, M_eff)
   - **`training_x/`**, **`validation_x/`** — same: `x` (N, N_grid); rows of `y` and `x` correspond,
     their order is arbitrary
-  - **`test.h5`** — the whole test split of the bin, float64, one row per scene in the order of `idx`:
+  - **`test.h5`** — the whole test split of the bin, one row per scene in the order of `idx`:
     - `idx` (N,) int
-    - `y` (N, M_eff), `x` (N, N_grid), `cleansc` (N, N_grid)
-    - `source_strength` (N, J_max), `source_locations` (N, 3, J_max) — NaN beyond the source count of a scene
+    - `y` (N, M_eff), `x` (N, N_grid), `cleansc` (N, N_grid) float64
+    - `source_strength` (N, J_max), `source_locations` (N, 3, J_max) float64 — NaN beyond the source
+      count of a scene
+    - `cg2_mask`, `drae_mask`, `drpe_mask` (N, N_grid) bool — focus-grid points kept by the
+      dictionary reductions of Acoular (`acoular.compression`) from the CSM of the scene: CG2
+      (diagonal-removed DAS power > 0), DR-AE and DR-PE with the true source count of the scene
 
 M = `n_mics`, N_grid = focus-grid points (256 for the default 16-mic grid), M_eff = M*M rows of the
 full real Hermitian vectorization. The files hold the full vectorization (`r_diag=False`); loading
@@ -103,8 +107,9 @@ train = stored.load_band(root, 4.0, 16.0, size=100_000, seed=0, split='training'
 # train['index']: bank entry of every row, i.e. its frequency's position in stored.band_he
 ```
 
-The test split loads with `stored.load_test(root, he)`: float32 arrays ordered by `idx`,
-`source_strength` (N, J_max) and `source_locations` (N, 3, J_max) padded with NaN.
+The test split loads with `stored.load_test(root, he)`: all datasets of `test.h5` ordered by `idx`,
+float32 but `idx` and the bool masks; `source_strength` (N, J_max) and `source_locations`
+(N, 3, J_max) padded with NaN.
 
 All lookups are per split, as test covers more frequencies than training and validation;
 bank and band must use the same split. `load_bank(..., feature='A')` gives the dense sensing matrices instead. The files hold the

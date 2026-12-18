@@ -14,9 +14,13 @@ SIZE, M, N_GRID = 12, 4, 5
 
 
 def scene(i):
-    """All features of scene i of one frequency (float64); it has i % 3 + 1 sources."""
+    """All features of scene i of one frequency (float64, masks bool); it has i % 3 + 1 sources."""
     j = i % 3 + 1
+    keep = np.arange(N_GRID)[None] < i % N_GRID  # (1, N_GRID): the first i % N_GRID points
     return {
+        'cg2_mask': keep,
+        'drae_mask': ~keep,
+        'drpe_mask': keep,
         'idx': i,
         'y': np.full((1, M), 10.0 * i),
         'x': np.full((1, N_GRID), -10.0 * i),
@@ -75,7 +79,9 @@ def test_store_split_writes_the_test_split_column_wise_in_idx_order(tmp_path, ra
         data = {name: file[name][()] for name in file}
     idx = np.arange(SIZE)
     np.testing.assert_array_equal(data['idx'], idx)
-    assert all(data[name].dtype == np.float64 for name in store.TEST_FEATURES)
+    masks = ('cg2_mask', 'drae_mask', 'drpe_mask')
+    assert all(data[name].dtype == (bool if name in masks else np.float64) for name in store.TEST_FEATURES)
+    np.testing.assert_array_equal(data['drae_mask'].sum(1), N_GRID - idx % N_GRID)
     np.testing.assert_array_equal(data['y'], 10.0 * idx[:, None].repeat(M, axis=1))
     np.testing.assert_array_equal(data['x'][:, 0], -10.0 * idx)
     np.testing.assert_array_equal(data['cleansc'], 2.0 * idx[:, None].repeat(N_GRID, axis=1))

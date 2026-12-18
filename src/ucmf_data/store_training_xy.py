@@ -10,10 +10,11 @@ one uncompressed float32 .npy file each, in the directories ``<split>_y/`` (N, M
 ``<split>_x/`` (N, N_grid), so one frequency loads with a single sequential read. Rows
 of y and x correspond; their order is arbitrary. The test split is written once, as
 ``test.h5`` holding TEST_FEATURES column-wise in the order of idx (see write_test): the
-evaluation needs y, x, the source strengths and locations for the level errors and the
-CLEAN-SC baseline of the same scene, and loads them with a few reads. y and A use the full
-vectorization (r_diag=False); r_diag=True selects rows of both. ``meta.npz`` holds A,
-the nominal transfer H for the operators built from H, and the settings of the frequency.
+evaluation needs y, x, the source strengths and locations for the level errors, the
+CLEAN-SC baseline and the dictionary-reduction masks of the same scene, and loads them with a
+few reads. y and A use the full vectorization (r_diag=False); r_diag=True selects rows of both.
+``meta.npz`` holds A, the nominal transfer H for the operators built from H, and the settings
+of the frequency.
 
 A split is complete once all its outputs exist: they are written into a staging
 directory and moved into place afterwards, so an interrupted run continues with the
@@ -52,7 +53,7 @@ GEN_WORKERS = max(1, TASKS - 8)
 SAMPLES_PER_TASK = 64
 DATASET_SEED = 0
 FEATURES = ('y', 'x')
-TEST_FEATURES = ('x', 'y', 'cleansc', 'source_strength', 'source_locations')
+TEST_FEATURES = ('x', 'y', 'cleansc', 'source_strength', 'source_locations', 'cg2_mask', 'drae_mask', 'drpe_mask')
 SIZES = {'training': TRAIN_SIZE, 'validation': VAL_SIZE, 'test': TEST_SIZE}
 
 
@@ -94,11 +95,11 @@ def padded(arrays, j_max):
 
 
 def write_test(dataset, size, name):
-    """Generate the test split once and write it column-wise to the HDF5 file name, in float64.
+    """Generate the test split once and write it column-wise to the HDF5 file name, float64 but the bool masks.
 
-    Rows follow idx (N,). x, y and cleansc lose the frequency axis; source_strength (N, J_max)
-    and source_locations (N, 3, J_max) are NaN beyond the source count of a scene, J_max the
-    largest count of the split.
+    Rows follow idx (N,). x, y, cleansc and the masks lose the frequency axis; source_strength
+    (N, J_max) and source_locations (N, 3, J_max) are NaN beyond the source count of a scene,
+    J_max the largest count of the split.
     """
     rows = dataset.get_ray_dataset(list(TEST_FEATURES), size=size, split='test').take_all()
     rows = sorted(rows, key=lambda row: row['idx'])
@@ -106,7 +107,7 @@ def write_test(dataset, size, name):
     j_max = max(values.size for values in strength)
     with h5py.File(name, 'w') as file:
         file['idx'] = np.array([row['idx'] for row in rows])
-        for feature in ('x', 'y', 'cleansc'):
+        for feature in ('x', 'y', 'cleansc', 'cg2_mask', 'drae_mask', 'drpe_mask'):
             file[feature] = np.stack([row[feature][0] for row in rows])
         file['source_strength'] = padded(strength, j_max)
         file['source_locations'] = padded([row['source_locations'] for row in rows], j_max)
