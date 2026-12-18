@@ -59,14 +59,38 @@ uv run python -m ucmf_data.store_training_xy            # all splits
 uv run python -m ucmf_data.store_training_xy test       # only the test split
 ```
 
-Writes `meta.npz` (shared `A`, `he`, frequencies and settings) and the chosen
-splits: training and validation as float32 `.npy` (`x`, `y`), the test split only as
-`test.h5`: one float64 dataset per feature (`x`, `y`, `cleansc`, `source_strength`,
-`source_locations`) with one row per scene in the order of `idx`, so test scenes keep
-everything the evaluation needs together and a frequency loads with a few reads. Training and validation cover the FFT bins with
-4 <= He <= 16 plus the first bin with He >= 2 and the last below Nyquist; test
-covers all bins in between. Splits that are already complete are skipped. Output path
-and sizes are set at the top of `src/ucmf_data/store_training_xy.py`.
+Output path and sizes are set at the top of `src/ucmf_data/store_training_xy.py` (`OUT`, `SIZES`:
+1 000 000 training, 10 000 validation, 12 600 test rows). Splits that are already complete are
+skipped; each split is written to a staging directory `.{split}.partial` and moved into place
+afterwards, so an interrupted run continues with the first incomplete split.
+
+### Stored layout
+
+One directory per FFT bin under the root, named `he_<He>` after the bin's Helmholtz number
+(`he_{he:07.4f}`, e.g. `he_07.9720`). Frequencies per split: test covers all bins from the first with
+He >= 2 up to the last below Nyquist; training and validation cover 4 <= He <= 16 plus the first
+and the last bin. A frequency counts as stored for a split iff `meta.npz` and that split's
+outputs exist (`stored.holds_split`).
+
+- **`he_<He>/`** — one stored frequency
+  - **`meta.npz`** — settings and operators of the bin:
+    - `H` (M, N_grid) complex64 — nominal transfer for ucmf's CMF operators
+    - `A` (M_eff, N_grid) float32 — dense sensing matrix, `y ≈ A x`
+    - `he`, `frequency` float32; `r_diag` bool; `dataset_seed` int
+    - `n_mics` (= M), `nsources`, `snr_db`, `block_size`, `fs`, `aperture`, `c`
+  - **`training_y/`**, **`validation_y/`** — one float32 `.npy` each (Ray `write_numpy` of a single
+    block): `y` (N, M_eff)
+  - **`training_x/`**, **`validation_x/`** — same: `x` (N, N_grid); rows of `y` and `x` correspond,
+    their order is arbitrary
+  - **`test.h5`** — the whole test split of the bin, float64, one row per scene in the order of `idx`:
+    - `idx` (N,) int
+    - `y` (N, M_eff), `x` (N, N_grid), `cleansc` (N, N_grid)
+    - `source_strength` (N, J_max), `source_locations` (N, 3, J_max) — NaN beyond the source count of a scene
+
+M = `n_mics`, N_grid = focus-grid points (256 for the default 16-mic grid), M_eff = M*M rows of the
+full real Hermitian vectorization. The files hold the full vectorization (`r_diag=False`); loading
+with `r_diag=True` drops the CSM diagonal rows of `y` and `A` (`vectorization.kept_rows`, M*(M-1)
+rows). `H` does not depend on `r_diag`.
 
 ## Loading a band for training
 

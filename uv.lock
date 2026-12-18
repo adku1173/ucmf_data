@@ -7,10 +7,12 @@ resolution-markers = [
     "sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
+[manifest]
+overrides = [{ name = "acoular", editable = "../acoular_dictionary_reduction" }]
+
 [[package]]
 name = "acoular"
-version = "26.8"
-source = { git = "https://github.com/acoular/acoular.git?branch=cmf-problem-assembly#9568eb27e023a374af3d832ef311c5f66c7c3bbf" }
+source = { editable = "../acoular_dictionary_reduction" }
 dependencies = [
     { name = "numba" },
     { name = "numpy" },
@@ -18,6 +20,56 @@ dependencies = [
     { name = "scipy" },
     { name = "tables" },
     { name = "traits" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "matplotlib", marker = "extra == 'full'" },
+    { name = "numba" },
+    { name = "numpy" },
+    { name = "pylops", marker = "extra == 'full'" },
+    { name = "scikit-learn" },
+    { name = "scipy", marker = "python_full_version >= '3.11'", specifier = ">=1.16.1" },
+    { name = "sounddevice", marker = "extra == 'full'" },
+    { name = "tables" },
+    { name = "traits", specifier = ">=6.0" },
+]
+provides-extras = ["full"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "acoular-ruff", git = "https://github.com/acoular/ci.git?rev=ruff-v1.0" },
+    { name = "acoular-sphinx", git = "https://github.com/acoular/ci.git?subdirectory=packages%2Facoular-sphinx&rev=sphinx-v1.7" },
+    { name = "diff-cover" },
+    { name = "h5py" },
+    { name = "pylops" },
+    { name = "pytest", specifier = "<9.1" },
+    { name = "pytest-cases" },
+    { name = "pytest-cov" },
+    { name = "pytest-env" },
+    { name = "pytest-mock" },
+    { name = "pytest-profiling" },
+    { name = "pytest-regtest" },
+    { name = "pyyaml" },
+    { name = "sounddevice" },
+    { name = "traitsui" },
+]
+docs = [{ name = "acoular-sphinx", git = "https://github.com/acoular/ci.git?subdirectory=packages%2Facoular-sphinx&rev=sphinx-v1.7" }]
+lint = [{ name = "acoular-ruff", git = "https://github.com/acoular/ci.git?rev=ruff-v1.0" }]
+tests = [
+    { name = "diff-cover" },
+    { name = "h5py" },
+    { name = "pylops" },
+    { name = "pytest", specifier = "<9.1" },
+    { name = "pytest-cases" },
+    { name = "pytest-cov" },
+    { name = "pytest-env" },
+    { name = "pytest-mock" },
+    { name = "pytest-profiling" },
+    { name = "pytest-regtest" },
+    { name = "pyyaml" },
+    { name = "sounddevice" },
+    { name = "traitsui" },
 ]
 
 [[package]]
@@ -2349,6 +2401,7 @@ dev = [
     { name = "pylops" },
     { name = "pytest", specifier = ">=8,<9.1" },
     { name = "pytest-cases", specifier = ">=3.10.1" },
+    { name = "pytest-regtest" },
     { name = "ruff", specifier = ">=0.9" },
     { name = "threadpoolctl" },
 ]
@@ -2383,7 +2436,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "acoular", git = "https://github.com/acoular/acoular.git?branch=cmf-problem-assembly" },
+    { name = "acoular", editable = "../acoular_dictionary_reduction" },
     { name = "acoupipe", git = "https://github.com/adku1173/acoupipe?branch=analysis%2Fray-data" },
     { name = "h5py" },
     { name = "irdl" },

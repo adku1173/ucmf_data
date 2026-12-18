@@ -25,11 +25,16 @@ dependencies = [
 [dependency-groups]
 dev = ["pytest", "ruff"]
 
+[tool.uv]
+# Acoular of the source below also for ucmf, whose own source is cmf-problem-assembly.
+override-dependencies = ["acoular"]
+
 [tool.uv.sources]
 ucmf = { path = "../ucmf", editable = true }
 acoupipe = { git = "https://github.com/adku1173/acoupipe", branch = "analysis/ray-data" }
-# Same Acoular as ucmf (acoular.solvers interface, not yet released on PyPI).
-acoular = { git = "https://github.com/acoular/acoular.git", branch = "cmf-problem-assembly" }
+# cmf-problem-assembly (acoular.solvers, as ucmf) with the dictionary reduction (acoular.compression) of the
+# local checkout of the branch dictionary_reduction_cmf, which is rebased onto cmf-problem-assembly.
+acoular = { path = "../acoular_dictionary_reduction", editable = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/ucmf_data"]
